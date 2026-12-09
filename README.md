@@ -18,13 +18,15 @@ contents, but only paths that have change between revisions. At the end of every
 revision SHA is written to the remote at .githubactionsrevision.
 To accommodate full redeploys, a "Deploy from scratch" toggle was added. This mimics v1 behaviour.
 
-##### Environment files with kv (opt-in)
-Set `kv_environment` to have the workflow write a project's environment files before the transfer. The project
-commits templates with `kv://` references (`.env.staging`, `.env.production`, `auth.json.example`, `.npmrc.example`)
-and a `setup.sh` that runs `kv inject` on them for the environment it is given. The workflow installs kv
-(`esign/kv-action`), runs `bash setup.sh <kv_environment>` in `local_dir`, and uploads the `.env`, `auth.json` and
-`.npmrc` it wrote to `remote_dir` over SSH. Keep these three files in `exclude_paths`, so the transfer never touches
-them, and remove `auth.json` and `.npmrc` in the post-deploy script once Composer and npm are done.
+##### Files written before the transfer (opt-in)
+Some files must reach the server without being committed, such as a `.env` written from `kv://` references. Three
+inputs cover that:
+
+* `pre_transfer_commands`: commands (bash) run on the runner in `local_dir`, after checkout and before the transfer.
+* `upload_paths`: the files those commands write, always transferred, even when `exclude_paths` lists them. Keep them
+  in `exclude_paths` as well: projects without `upload_paths` then never send or delete them.
+* `kv_version`: installs kv on the runner (`esign/kv-action`), for commands that use it. `KV_APP_CLIENT_ID`,
+  `AZURE_TENANT_ID` and `AZURE_CLIENT_ID` come from the organization's variables; the two secrets below are passed.
 
 ```yaml
 jobs:
@@ -32,12 +34,15 @@ jobs:
     uses: esign/.github/.github/workflows/deployment.yml@v2
     with:
       # ... the usual inputs ...
-      kv_environment: staging
+      kv_version: 0.2.1
+      pre_transfer_commands: bash setup.sh staging
+      upload_paths: .env auth.json .npmrc
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       KV_APP_PRIVATE_KEY: ${{ secrets.KV_APP_PRIVATE_KEY }}
       AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
 ```
 
-`KV_APP_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_ID` are read from the organization's variables. `kv_version`
-pins the kv release (default `0.2.1`). Without `kv_environment` nothing changes.
+A project without a `setup.sh` runs kv directly, e.g. `kv inject -i .env.staging -o .env`. Remove registry tokens
+such as `auth.json` and `.npmrc` in the post-deploy script once Composer and npm are done. Without these inputs
+nothing changes.

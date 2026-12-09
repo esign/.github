@@ -52,26 +52,31 @@ on:
         description: The maximum number of minutes to let a job run before GitHub automatically cancels it
         required: false
         type: string
-      kv_environment:
-        description: >-
-          Opt-in. Environment passed to the project's setup.sh (e.g. staging or production), which writes .env,
-          auth.json and .npmrc from kv:// references with kv. Those files are uploaded to remote_dir before the
-          transfer. Leave empty to skip.
+      kv_version:
+        description: Opt-in. kv release to install on the runner (e.g. 0.2.1), for pre_transfer_commands. Empty = no kv.
         required: false
         type: string
-      kv_version:
-        description: kv version to install when kv_environment is set
+      pre_transfer_commands:
+        description: >-
+          Opt-in. Commands (bash) to run on the runner in local_dir after checkout and before the transfer, e.g.
+          `bash setup.sh staging` or `kv inject -i .env.staging -o .env`. With kv_version they have kv and the
+          Azure credentials it reads with.
         required: false
-        default: '0.2.1'
+        type: string
+      upload_paths:
+        description: >-
+          Paths (relative to local_dir, one per line or space-separated) to always transfer, even when
+          exclude_paths lists them: the files pre_transfer_commands writes. Each must exist after those commands.
+        required: false
         type: string
     secrets:
       SSH_PRIVATE_KEY:
         required: true
       KV_APP_PRIVATE_KEY:
-        description: Private key of the GitHub App that downloads kv. Required when kv_environment is set.
+        description: Private key of the GitHub App that downloads kv. Required with kv_version.
         required: false
       AZURE_CLIENT_SECRET:
-        description: Secret of the service principal kv reads secrets with. Required when kv_environment is set.
+        description: Secret of the service principal kv reads secrets with, for pre_transfer_commands.
         required: false
 
 jobs:
@@ -106,43 +111,33 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           name: id_rsa
           known_hosts: ${{ inputs.known_hosts }}
-      # Opt-in (kv_environment): write .env, auth.json and .npmrc with the project's setup.sh and upload them.
-      # The transfer below never carries them: it only sends changed paths, and projects exclude these files.
+      # Opt-in: commands that write files on the runner (e.g. .env from kv:// references), sent with the transfer
+      # through upload_paths.
       - name: Install kv
-        if: inputs.kv_environment != ''
+        if: inputs.kv_version != ''
         uses: esign/kv-action@v1
         with:
           version: ${{ inputs.kv_version }}
           client-id: ${{ vars.KV_APP_CLIENT_ID }}
           private-key: ${{ secrets.KV_APP_PRIVATE_KEY }}
-      - name: Write environment files
-        if: inputs.kv_environment != ''
+      - name: Pre-transfer commands
+        if: inputs.pre_transfer_commands != ''
         shell: bash
         working-directory: ${{ inputs.local_dir || '.' }}
         env:
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          KV_ENVIRONMENT: ${{ inputs.kv_environment }}
+          COMMANDS: ${{ inputs.pre_transfer_commands }}
+          UPLOAD_PATHS: ${{ inputs.upload_paths }}
         run: |
-          [ -f setup.sh ] || { echo "::error::kv_environment is set, but the project has no setup.sh"; exit 1; }
-          bash setup.sh "$(echo "$KV_ENVIRONMENT" | xargs)"
-      - name: Upload environment files
-        if: inputs.kv_environment != ''
-        shell: bash
-        working-directory: ${{ inputs.local_dir || '.' }}
-        env:
-          SSH_PORT: ${{ inputs.ssh_port || '22' }}
-          REMOTE_DIR: ${{ inputs.remote_dir }}
-        run: |
-          set -euo pipefail
-          files=()
-          for f in .env auth.json .npmrc; do [ -f "$f" ] && files+=("$f"); done
-          [ ${#files[@]} -gt 0 ] || { echo "::error::setup.sh wrote none of .env, auth.json, .npmrc"; exit 1; }
-          remote_dir="$(echo "$REMOTE_DIR" | xargs)"
-          ssh -p "$SSH_PORT" "$ssh_user@$ssh_host" "mkdir -p '$remote_dir'"
-          scp -P "$SSH_PORT" "${files[@]}" "$ssh_user@$ssh_host:$remote_dir/"
-          echo "Uploaded ${files[*]} to $remote_dir"
+          printf '%s\n' "$COMMANDS" > "$RUNNER_TEMP/pre-transfer.sh"
+          bash -e "$RUNNER_TEMP/pre-transfer.sh"
+          rm -f "$RUNNER_TEMP/pre-transfer.sh"
+          # A missing upload path would deploy without it: stop here instead.
+          for path in $(echo "$UPLOAD_PATHS" | tr -d '\r'); do
+            [ -e "${path#/}" ] || { echo "::error::upload path ${path} does not exist after pre_transfer_commands"; exit 1; }
+          done
       - id: read-server-revision
         name: Read server revision
         shell: bash
@@ -190,6 +185,7 @@ jobs:
           scratch: ${{ env.scratch_deploy }}
           exclude_paths: ${{ inputs.exclude_paths }}
           include_paths: ${{ env.diff_paths }}
+          upload_paths: ${{ inputs.upload_paths }}
       - name: Write server revision
         uses: esign/.github/.github/actions/execute@v2
         with:

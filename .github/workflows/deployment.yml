@@ -52,9 +52,32 @@ on:
         description: The maximum number of minutes to let a job run before GitHub automatically cancels it
         required: false
         type: string
+      kv_version:
+        description: Opt-in. kv release to install on the runner (e.g. 0.2.1), for pre_transfer_commands. Empty = no kv.
+        required: false
+        type: string
+      pre_transfer_commands:
+        description: >-
+          Opt-in. Commands (bash) to run on the runner in local_dir after checkout and before the transfer, e.g.
+          `bash setup.sh staging` or `kv inject -i .env.staging -o .env`. With kv_version they have kv and the
+          Azure credentials it reads with.
+        required: false
+        type: string
+      upload_paths:
+        description: >-
+          Paths (relative to local_dir, one per line or space-separated) to always transfer, even when
+          exclude_paths lists them: the files pre_transfer_commands writes. Each must exist after those commands.
+        required: false
+        type: string
     secrets:
       SSH_PRIVATE_KEY:
         required: true
+      KV_APP_PRIVATE_KEY:
+        description: Private key of the GitHub App that downloads kv. Required with kv_version.
+        required: false
+      AZURE_CLIENT_SECRET:
+        description: Secret of the service principal kv reads secrets with, for pre_transfer_commands.
+        required: false
 
 jobs:
   deployment:
@@ -88,6 +111,33 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           name: id_rsa
           known_hosts: ${{ inputs.known_hosts }}
+      # Opt-in: commands that write files on the runner (e.g. .env from kv:// references), sent with the transfer
+      # through upload_paths.
+      - name: Install kv
+        if: inputs.kv_version != ''
+        uses: esign/kv-action@v1
+        with:
+          version: ${{ inputs.kv_version }}
+          client-id: ${{ vars.KV_APP_CLIENT_ID }}
+          private-key: ${{ secrets.KV_APP_PRIVATE_KEY }}
+      - name: Pre-transfer commands
+        if: inputs.pre_transfer_commands != ''
+        shell: bash
+        working-directory: ${{ inputs.local_dir || '.' }}
+        env:
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          COMMANDS: ${{ inputs.pre_transfer_commands }}
+          UPLOAD_PATHS: ${{ inputs.upload_paths }}
+        run: |
+          printf '%s\n' "$COMMANDS" > "$RUNNER_TEMP/pre-transfer.sh"
+          bash -e "$RUNNER_TEMP/pre-transfer.sh"
+          rm -f "$RUNNER_TEMP/pre-transfer.sh"
+          # A missing upload path would deploy without it: stop here instead.
+          for path in $(echo "$UPLOAD_PATHS" | tr -d '\r'); do
+            [ -e "${path#/}" ] || { echo "::error::upload path ${path} does not exist after pre_transfer_commands"; exit 1; }
+          done
       - id: read-server-revision
         name: Read server revision
         shell: bash
@@ -135,6 +185,7 @@ jobs:
           scratch: ${{ env.scratch_deploy }}
           exclude_paths: ${{ inputs.exclude_paths }}
           include_paths: ${{ env.diff_paths }}
+          upload_paths: ${{ inputs.upload_paths }}
       - name: Write server revision
         uses: esign/.github/.github/actions/execute@v2
         with:

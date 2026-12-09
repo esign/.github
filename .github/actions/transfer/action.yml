@@ -33,6 +33,11 @@ inputs:
   include_paths:
     description: Paths to include in transfer, as accepted by rsync --include
     required: false
+  upload_paths:
+    description: >-
+      Paths (relative to local_dir, one per line or space-separated) to always transfer, even when exclude_paths
+      lists them or they are not part of the git diff. For files written on the runner before the transfer.
+    required: false
 runs:
   using: composite
   steps:
@@ -53,7 +58,14 @@ runs:
       run: |
         excludes=$(echo "${{ inputs.exclude_paths }}" | sed '1,$s/\r//g' | sed '/^$/d' | sed -r '1,$s/^(.*)$/--exclude \1/' | sed -z '1,$s/\n/ /g' | sed '1,$s/\s$//g')
         includes=$(echo "${{ inputs.include_paths }}" | sed -r '1,$s/^(.+)$/--include \1/' | sed -z '1,$s/\n/ /g')
+        # Rules for upload_paths come first: rsync applies the first rule that matches a path.
+        uploads=$(echo "${{ inputs.upload_paths }}" | tr ' ' '\n' | sed '1,$s/\r//g' | sed '/^$/d' | sed -r '1,$s#^/?(.*)$#--include /\1#' | sed -z '1,$s/\n/ /g' | sed '1,$s/\s$//g')
         flags="$excludes"
+
+        if [ ! -z "$uploads" ]
+        then
+          flags="$uploads $flags"
+        fi
         
         if [ ! -z "$includes" ]
         then

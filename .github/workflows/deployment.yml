@@ -58,14 +58,19 @@ jobs:
     steps:
       - name: Set deployment variables
         shell: bash
+        env:
+          INPUT_BRANCH: ${{ inputs.branch }}
+          INPUT_SSH_HOST: ${{ inputs.ssh_host }}
+          INPUT_SSH_USER: ${{ inputs.ssh_user }}
+          INPUT_GITHUB_SHA: ${{ inputs.github_sha }}
         run: |
-          echo "branch=$(echo "${{ inputs.branch }}" | xargs)" >> $GITHUB_ENV
-          echo "ssh_host=$(echo "${{ inputs.ssh_host }}" | xargs)" >> $GITHUB_ENV
-          echo "ssh_user=$(echo "${{ inputs.ssh_user }}" | xargs)" >> $GITHUB_ENV
+          echo "branch=$(echo "$INPUT_BRANCH" | xargs)" >> $GITHUB_ENV
+          echo "ssh_host=$(echo "$INPUT_SSH_HOST" | xargs)" >> $GITHUB_ENV
+          echo "ssh_user=$(echo "$INPUT_SSH_USER" | xargs)" >> $GITHUB_ENV
 
-          if [ ! -z "${{ inputs.github_sha }}" ]
+          if [ ! -z "$INPUT_GITHUB_SHA" ]
           then
-            echo "deploy_sha=${{ inputs.github_sha }}" >> $GITHUB_ENV
+            echo "deploy_sha=$(echo "$INPUT_GITHUB_SHA" | xargs)" >> $GITHUB_ENV
             echo "fetch_depth=0" >> $GITHUB_ENV
           else
             echo "deploy_sha=${{ github.sha }}" >> $GITHUB_ENV

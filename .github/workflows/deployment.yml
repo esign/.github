@@ -63,15 +63,21 @@ jobs:
     steps:
       - name: Set deployment variables
         shell: bash
+        # Inputs go through env, never straight into the script: a value can then not run as shell code.
+        env:
+          INPUT_BRANCH: ${{ inputs.branch }}
+          INPUT_SSH_HOST: ${{ inputs.ssh_host }}
+          INPUT_SSH_USER: ${{ inputs.ssh_user }}
+          INPUT_GITHUB_SHA: ${{ inputs.github_sha }}
         run: |
-          echo "branch=$(echo "${{ inputs.branch }}" | xargs)" >> $GITHUB_ENV
-          echo "ssh_host=$(echo "${{ inputs.ssh_host }}" | xargs)" >> $GITHUB_ENV
-          echo "ssh_user=$(echo "${{ inputs.ssh_user }}" | xargs)" >> $GITHUB_ENV
+          echo "branch=$(echo "$INPUT_BRANCH" | xargs)" >> $GITHUB_ENV
+          echo "ssh_host=$(echo "$INPUT_SSH_HOST" | xargs)" >> $GITHUB_ENV
+          echo "ssh_user=$(echo "$INPUT_SSH_USER" | xargs)" >> $GITHUB_ENV
           echo "fetch_depth=0" >> $GITHUB_ENV
 
-          if [ ! -z "${{ inputs.github_sha }}" ]
+          if [ ! -z "$INPUT_GITHUB_SHA" ]
           then
-            echo "deploy_sha=${{ inputs.github_sha }}" >> $GITHUB_ENV
+            echo "deploy_sha=$(echo "$INPUT_GITHUB_SHA" | xargs)" >> $GITHUB_ENV
           fi
       - name: Checkout
         uses: esign/.github/.github/actions/checkout@v2
@@ -83,7 +89,7 @@ jobs:
         name: Log deployment revision
         uses: esign/.github/.github/actions/log-revision@v2
       - name: Install SSH key
-        uses: shimataro/ssh-key-action@v2
+        uses: shimataro/ssh-key-action@87a8f067114a8ce263df83e9ed5c849953548bc3 # v2.8.1
         with:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           name: id_rsa
@@ -91,25 +97,34 @@ jobs:
       - id: read-server-revision
         name: Read server revision
         shell: bash
+        env:
+          SSH_HOST: ${{ env.ssh_host }}
+          SSH_USER: ${{ env.ssh_user }}
+          SSH_PORT: ${{ inputs.ssh_port || '22' }}
+          REMOTE_DIR: ${{ inputs.remote_dir }}
         run: |
-          revision=$(ssh -p ${{ inputs.ssh_port || '22' }} ${{ inputs.ssh_user }}@${{ inputs.ssh_host }} "cat ${{ inputs.remote_dir }}/.githubactionsrevision" 2>/dev/null || true)
+          revision=$(ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "cat $REMOTE_DIR/.githubactionsrevision" 2>/dev/null || true)
           echo "revision=$revision" >> $GITHUB_OUTPUT
       - id: compose-diff
         name: Compose diff
         shell: bash
+        env:
+          # Read from a file on the server, so not to be trusted either.
+          OLD_SHA: ${{ steps.read-server-revision.outputs.revision }}
+          NEW_SHA: ${{ steps.log-deployment-revision.outputs.commit_sha }}
+          LOCAL_DIR: ${{ inputs.local_dir || '.' }}
+          SCRATCH_DEPLOY: ${{ inputs.scratch_deploy }}
         run: |
-          old_sha="${{ steps.read-server-revision.outputs.revision }}"
-          new_sha="${{ steps.log-deployment-revision.outputs.commit_sha }}"
           echo "diff_paths=" >> "$GITHUB_ENV"
           
           cwd=`pwd`
-          cd "${{ inputs.local_dir || '.' }}"
+          cd "$LOCAL_DIR"
           
-          if [ "${{ inputs.scratch_deploy }}" = false ] && [ ! -z $old_sha ]
+          if [ "$SCRATCH_DEPLOY" = false ] && [ ! -z "$OLD_SHA" ]
           then
             {
               echo 'diff_paths<<EOF'
-              git diff --name-only --no-renames --relative "$old_sha" "$new_sha"
+              git diff --name-only --no-renames --relative --end-of-options "$OLD_SHA" "$NEW_SHA"
               echo EOF
             } >> "$GITHUB_ENV"
           fi
@@ -117,7 +132,7 @@ jobs:
           cd $cwd
           
           scratch_deploy=false
-          if [ "${{ inputs.scratch_deploy }}" = true ] || [ -z $old_sha ]
+          if [ "$SCRATCH_DEPLOY" = true ] || [ -z "$OLD_SHA" ]
           then
             scratch_deploy=true
           fi
@@ -138,9 +153,9 @@ jobs:
       - name: Write server revision
         uses: esign/.github/.github/actions/execute@v2
         with:
-          host: ${{ inputs.ssh_host }}
-          port: ${{ inputs.ssh_port }}
-          user: ${{ inputs.ssh_user }}
+          host: ${{ env.ssh_host }}
+          port: ${{ inputs.ssh_port || '22' }}
+          user: ${{ env.ssh_user }}
           target_path: ${{ inputs.remote_dir }}
           commands: |
             echo "${{ steps.log-deployment-revision.outputs.commit_sha }}" > .githubactionsrevision

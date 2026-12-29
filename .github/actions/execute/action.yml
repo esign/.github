@@ -21,6 +21,12 @@ runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        SSH_HOST: ${{ inputs.host }}
+        SSH_PORT: ${{ inputs.port }}
+        SSH_USER: ${{ inputs.user }}
+        TARGET_PATH: ${{ inputs.target_path }}
+        REMOTE_COMMANDS: ${{ inputs.commands }}
       # Keepalives: the runner's NAT drops idle connections after ~4 min, which breaks
       # long silent remote commands (e.g. a quiet `npm run prod`).
-      run: ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10 ssh://${{ inputs.user }}@${{ inputs.host }}:${{ inputs.port }} "cd ${{ inputs.target_path }} && ${{ inputs.commands }}"
+      run: ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10 "ssh://$SSH_USER@$SSH_HOST:$SSH_PORT" "cd $TARGET_PATH && $REMOTE_COMMANDS"

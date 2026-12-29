@@ -50,9 +50,13 @@ runs:
     - id: compose-rsync-flags
       name: "Compose rsync flags"
       shell: bash
+      env:
+        EXCLUDE_PATHS: ${{ inputs.exclude_paths }}
+        INCLUDE_PATHS: ${{ inputs.include_paths }}
+        SCRATCH: ${{ inputs.scratch }}
       run: |
-        excludes=$(echo "${{ inputs.exclude_paths }}" | sed '1,$s/\r//g' | sed '/^$/d' | sed -r '1,$s/^(.*)$/--exclude \1/' | sed -z '1,$s/\n/ /g' | sed '1,$s/\s$//g')
-        includes=$(echo "${{ inputs.include_paths }}" | sed -r '1,$s/^(.+)$/--include \1/' | sed -z '1,$s/\n/ /g')
+        excludes=$(echo "$EXCLUDE_PATHS" | sed '1,$s/\r//g' | sed '/^$/d' | sed -r '1,$s/^(.*)$/--exclude \1/' | sed -z '1,$s/\n/ /g' | sed '1,$s/\s$//g')
+        includes=$(echo "$INCLUDE_PATHS" | sed -r '1,$s/^(.+)$/--include \1/' | sed -z '1,$s/\n/ /g')
         flags="$excludes"
         
         if [ ! -z "$includes" ]
@@ -62,14 +66,14 @@ runs:
 
         flags="$flags --include \"*/\""
         
-        if [ "${{ inputs.scratch }}" = false ]
+        if [ "$SCRATCH" = false ]
         then
           flags="$flags --exclude \"*\""
         fi
         
         echo "flags=$flags" >> $GITHUB_OUTPUT
     - name: "Upload local '${{ inputs.local_dir }}' to remote '${{ inputs.remote_dir }}'"
-      uses: burnett01/rsync-deployments@5.2
+      uses: burnett01/rsync-deployments@0dc935cdecc5f5e571865e60d2a6cdc673704823 # 5.2
       with:
         switches: -azr --delete ${{ steps.compose-rsync-flags.outputs.flags }}
         path: ${{ inputs.local_dir }}
@@ -81,8 +85,10 @@ runs:
     - id: compose-post-transfer-commands
       name: "Compose post transfer commands"
       shell: bash
+      env:
+        POST_TRANSFER_COMMANDS: ${{ inputs.post_transfer_commands }}
       run: |
-        commands=$(echo "${{ inputs.post_transfer_commands }}" | sed '1,$s/\r//g' | sed '/^$/d' | sed -z '1,$s/\n/ \&\& /g' | sed -r '1,$s/\s\&\&\s?$//g')
+        commands=$(echo "$POST_TRANSFER_COMMANDS" | sed '1,$s/\r//g' | sed '/^$/d' | sed -z '1,$s/\n/ \&\& /g' | sed -r '1,$s/\s\&\&\s?$//g')
         echo "commands=$commands" >> $GITHUB_OUTPUT
     - name: Execute post transfer commands
       if: ${{ steps.compose-post-transfer-commands.outputs.commands }}

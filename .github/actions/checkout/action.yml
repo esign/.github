@@ -14,14 +14,16 @@ runs:
   using: composite
   steps:
     - name: Checkout branch ${{ inputs.branch }}
-      uses: actions/checkout@v3
+      uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
       with:
         ref: ${{ inputs.branch }}
         fetch-depth: ${{ inputs.fetch_depth }}
     - name: "Checkout ${{ inputs.branch }} at specified commit"
       shell: bash
+      env:
+        CHECKOUT_SHA: ${{ inputs.github_sha }}
       run: |
-        if [ ! -z "${{ inputs.github_sha }}" ]
+        if [ ! -z "$CHECKOUT_SHA" ]
         then
-          git checkout ${{ inputs.github_sha }}
+          git checkout "$CHECKOUT_SHA"
         fi
